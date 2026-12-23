@@ -787,10 +787,14 @@ final class Preferences: ObservableObject, Relaying {
         didSet { store.set(usesYabPasswords, forKey: "passwords.yab") }
     }
     /// Who fills and saves here (PasswordManagers.Source).
-    var passwordSource: PasswordManagers.Source {
-        let saver = PasswordManagers.savingManager
-        return PasswordManagers.Source(yab: usesYabPasswords, saver: saver,
-                                       asksForApple: saver == PasswordManagers.apple && PasswordManagers.appleNative)
+    var passwordSource: PasswordManagers.Source { source(saver: PasswordManagers.savingManager) }
+    /// The same on one page, where a manager's site access may keep it out.
+    func passwordSource(on tab: Tab, host: String? = nil) -> PasswordManagers.Source {
+        source(saver: PasswordManagers.savingManager(on: tab, host: host))
+    }
+    private func source(saver: String?) -> PasswordManagers.Source {
+        PasswordManagers.Source(yab: usesYabPasswords, saver: saver,
+                                asksForApple: saver == PasswordManagers.apple && PasswordManagers.appleNative)
     }
     /// Offer the code a site mailed under the box that asks for it, read
     /// from Gmail with the tab's sign-in (MailCodes.swift).

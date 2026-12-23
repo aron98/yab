@@ -304,11 +304,17 @@ enum PasswordManagers {
     /// and menu are the only thing on a sign-in box, and it saves: Yab
     /// draws no list, plate or strong password there and asks to save
     /// nothing (docs/password-manager-fields.md). Nil: Yab's own.
+    /// Of pages in general, for Settings: one kept to chosen sites or to a
+    /// click isn't the owner everywhere, so a page asks fieldOwner(on:).
     @MainActor static var fieldOwner: Installed? {
+        fieldOwner { runsEverywhere($0.id) }
+    }
+
+    @MainActor private static func fieldOwner(where runs: (Installed) -> Bool) -> Installed? {
         // Apple Passwords connected is Yab's own list (ApplePasswords.swift):
         // the iCloud Passwords extension, on beside it, doesn't take the box.
         let native = appleNative
-        return ManagerExtensions.shared.installed.first { $0.enabled && isManager($0) && !(native && canonical($0.id) == apple) }
+        return ManagerExtensions.shared.installed.first { $0.enabled && isManager($0) && !(native && canonical($0.id) == apple) && runs($0) }
     }
 
     /// The manager extension that has this tab's sign-in boxes: fieldOwner,
@@ -316,9 +322,41 @@ enum PasswordManagers {
     /// Extensions › Allow in private tabs lets them (Web.configuration), so
     /// there none has the box and Yab's own list is the one, as a Chromium browser's own
     /// passwords fill in Incognito. Stepping aside there for an extension
-    /// that wasn't on the page left nothing at all to fill (#1303).
-    @MainActor static func fieldOwner(on tab: Tab) -> Installed? {
-        extensionsRun(on: tab) ? fieldOwner : nil
+    /// that wasn't on the page left nothing at all to fill (#1303). The same
+    /// goes for a page its site access keeps it from (#1437). `host` is the
+    /// box's own site, a frame's too; the box under the caret's without one.
+    @MainActor static func fieldOwner(on tab: Tab, host: String? = nil) -> Installed? {
+        guard extensionsRun(on: tab) else { return nil }
+        return fieldOwner { runs($0.id, on: tab, host: host) }
+    }
+
+    /// Whether an extension's site access (Settings › Extensions › Websites)
+    /// lets it run by itself on every site it names.
+    @MainActor static func runsEverywhere(_ id: String) -> Bool {
+        Extensions.here.access(id) == .asked
+    }
+
+    /// Whether its site access lets it run by itself on this host in this
+    /// tab. Blocked sites are WebKit's only: Chrome has no such list for an
+    /// extension, which runs there all the same (ChromiumExtensionGrants).
+    @MainActor static func runs(_ id: String, on tab: Tab, host: String? = nil) -> Bool {
+        let list = Extensions.here
+        return runs(access: list.access(id), allowed: list.allowed(id),
+                    blocked: tab.engineKind == .webKit ? list.blocked(id) : [],
+                    host: host ?? tab.fieldAddress?.host())
+    }
+
+    /// A chosen or blocked site is its host and everything under it, as
+    /// Extensions.patterns(for:) grants it.
+    static func runs(access: Extensions.SiteAccess, allowed: [String], blocked: [String], host: String?) -> Bool {
+        let host = host?.lowercased() ?? ""
+        func covers(_ site: String) -> Bool { host == site || host.hasSuffix("." + site) }
+        if blocked.contains(where: covers) { return false }
+        switch access {
+        case .asked: return true
+        case .sites: return allowed.contains(where: covers)
+        case .click: return false
+        }
     }
 
     /// Whether extensions reach this tab's pages.
@@ -343,10 +381,12 @@ enum PasswordManagers {
     /// The extension that took a card's or an address's boxes the way
     /// Chrome hears it (chrome.privacy autofillCreditCardEnabled or
     /// autofillAddressEnabled set false): Yab's cards or addresses stay
-    /// out of those boxes then.
-    @MainActor static func walletOwner(cards: Bool) -> Installed? {
+    /// out of those boxes then, on the pages its site access lets it run on.
+    @MainActor static func walletOwner(cards: Bool, on tab: Tab, host: String? = nil) -> Installed? {
         let key = cards ? "privacy.services.autofillCreditCardEnabled" : "privacy.services.autofillAddressEnabled"
-        return ManagerExtensions.shared.installed.first { $0.enabled && Extensions.settings(for: $0.id)[key] as? Bool == false }
+        return ManagerExtensions.shared.installed.first {
+            $0.enabled && Extensions.settings(for: $0.id)[key] as? Bool == false && runs($0.id, on: tab, host: host)
+        }
     }
 
     /// The installed extension of a manager, by any of its ids.
@@ -356,11 +396,19 @@ enum PasswordManagers {
 
     /// While a manager's extension is on, connected or not, it saves new
     /// sign-ins and Yab doesn't ask: a connected one first, by its id.
-    @MainActor static var savingManager: String? {
-        let on = extensionsOn
+    /// Of pages in general; a page asks savingManager(on:).
+    @MainActor static var savingManager: String? { savingManager { runsEverywhere($0.id) } }
+
+    /// The same for a sign-in on this tab: only a manager that runs there.
+    @MainActor static func savingManager(on tab: Tab, host: String? = nil) -> String? {
+        savingManager { runs($0.id, on: tab, host: host) }
+    }
+
+    @MainActor private static func savingManager(where runs: (Installed) -> Bool) -> String? {
+        let on = Set(ManagerExtensions.shared.installed.filter { $0.enabled && runs($0) }.map { canonical($0.id) })
         let native = appleNative
         return Connections.shared.list.map(\.provider).first { $0 == apple ? native : on.contains($0) }
-            ?? fieldOwner.map { canonical($0.id) }
+            ?? fieldOwner(where: runs).map { canonical($0.id) }
     }
 
     /// Who fills and saves: Yab, while its switch is on, offers what it

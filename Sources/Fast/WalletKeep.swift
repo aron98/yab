@@ -122,7 +122,7 @@ extension Browser {
         // An extension that took cards or addresses Chrome's way (a
         // password manager's) has those boxes: its menu alone, never Yab's
         // list beside it (docs/password-manager-fields.md).
-        if let field, PasswordManagers.walletOwner(cards: field.group == .card) != nil {
+        if let field, PasswordManagers.walletOwner(cards: field.group == .card, on: tab, host: tab.wallet.caretHost) != nil {
             if walletList?.tab == tab.id { walletList = nil }
             return
         }

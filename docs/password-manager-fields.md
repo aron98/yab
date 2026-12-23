@@ -23,6 +23,12 @@ A box on a page has one list, and one owner:
   false). On and enabled is enough: connecting it in Settings › Passwords
   is for agents (who unlocks it, whose menu sign_in uses), not for fields.
   `PasswordManagers.fieldOwner`.
+- **Only where it runs**: a manager has a page's boxes only if its site
+  access (Settings › Extensions, "Reads and changes pages") lets it run on
+  the box's own site by itself. On specific sites, it has the boxes on those
+  sites; On click, on none, and on WebKit tabs never on a site blocked for
+  it. Everywhere else the boxes are Yab's, Apple Passwords included, and the
+  manager stays in the toolbar (#1437). `PasswordManagers.fieldOwner(on:)`.
 - **Took cards, took addresses**: the extension set
   `autofillCreditCardEnabled` or `autofillAddressEnabled` false, Chrome's
   own signal that it fills those (`PasswordManagers.walletOwner`). Yab

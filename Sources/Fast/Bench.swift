@@ -7641,9 +7641,9 @@ final class Bench {
                 // Who has sign-in, card and address boxes, and what each
                 // extension asked through chrome.privacy
                 // (docs/password-manager-fields.md).
-                "boxOwner": PasswordManagers.fieldOwner?.name ?? "",
-                "cardOwner": PasswordManagers.walletOwner(cards: true)?.name ?? "",
-                "addressOwner": PasswordManagers.walletOwner(cards: false)?.name ?? "",
+                "boxOwner": (browser.active.map { PasswordManagers.fieldOwner(on: $0) } ?? PasswordManagers.fieldOwner)?.name ?? "",
+                "cardOwner": browser.active.flatMap { PasswordManagers.walletOwner(cards: true, on: $0, host: $0.wallet.caretHost) }?.name ?? "",
+                "addressOwner": browser.active.flatMap { PasswordManagers.walletOwner(cards: false, on: $0, host: $0.wallet.caretHost) }?.name ?? "",
                 "privacy": Dictionary(Extensions.shared.installed.map { item in
                     (item.name, Extensions.settings(for: item.id).filter { $0.key.hasPrefix("privacy.") }.mapValues { "\($0)" })
                 }, uniquingKeysWith: { a, _ in a }),

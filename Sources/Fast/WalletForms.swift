@@ -125,6 +125,8 @@ final class WalletWatch {
     var frames: [PageFrame] { known.map(\.frame) }
     /// The origin of the document the caret was last in.
     var caretOrigin = ""
+    /// The host of the document the caret is in, a frame's too.
+    var caretHost: String?
     /// A card's parts as its frames last said them: a number from one,
     /// the date from another, when each box is a frame of its own.
     var seen = SeenCard()
@@ -417,6 +419,7 @@ extension Tab {
         }
         wallet.caretIn = name
         wallet.caretOrigin = WalletWatch.origin(frame)
+        wallet.caretHost = frame.origin.host
         if group == .card || group == .address, Date().timeIntervalSince(wallet.lookedAt) > 1 { walletLook() }
         if group != .card { wallet.form.frame = frame.isMain ? nil : frame }
         wallet.beat += 1
