@@ -2861,6 +2861,10 @@ final class Tab: ObservableObject, Identifiable, Relaying {
     /// and its form's.
     @ObservationIgnored private var sent: (host: String, user: String, password: String, clear: Bool, at: Date, back: Set<String>, frame: PageFrame?, address: URL?)?
 
+    /// The host of the document the last sign-in was sent from, as it is
+    /// spelled there: `sent.host` drops "www.", an extension's sites may not.
+    @ObservationIgnored private(set) var sentFrom: String?
+
     /// `frame`: a sign-in in another site's frame (App Store Connect's is
     /// Apple's), whose password belongs to the frame's site, not the page's.
     func sentSignIn(user: String, password: String, action: String = "", frame: PageFrame? = nil) {
@@ -2869,6 +2873,7 @@ final class Tab: ObservableObject, Identifiable, Relaying {
         // the password belongs.
         guard let host = frame?.origin.host.lowercased() ?? address?.host()?.lowercased() else { return }
         let bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        sentFrom = host
         // The password step of a two-step sign-in has no name box left; the
         // name is the one the step before was given.
         let user = user.isEmpty ? account(on: host) ?? "" : user

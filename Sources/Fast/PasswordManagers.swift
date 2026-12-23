@@ -340,10 +340,15 @@ enum PasswordManagers {
     /// tab. Blocked sites are WebKit's only: Chrome has no such list for an
     /// extension, which runs there all the same (ChromiumExtensionGrants).
     @MainActor static func runs(_ id: String, on tab: Tab, host: String? = nil) -> Bool {
-        let list = Extensions.here
-        return runs(access: list.access(id), allowed: list.allowed(id),
-                    blocked: tab.engineKind == .webKit ? list.blocked(id) : [],
-                    host: host ?? tab.fieldAddress?.host())
+        let list = Extensions.here, webKit = tab.engineKind == .webKit
+        let host = host ?? tab.fieldAddress?.host()
+        guard runs(access: list.access(id), allowed: list.allowed(id), blocked: webKit ? list.blocked(id) : [], host: host)
+        else { return false }
+        // A chosen site past WebKit's script budget stays in the list but
+        // isn't granted (Extensions.applyAccess): the extension isn't there.
+        guard webKit, list.access(id) == .sites, let context = list.contexts[id], let host,
+              let page = URL(string: "https://\(host)/") else { return true }
+        return context.hasAccess(to: page)
     }
 
     /// A chosen or blocked site is its host and everything under it, as

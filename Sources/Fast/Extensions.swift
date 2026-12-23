@@ -2991,6 +2991,7 @@ final class Extensions: NSObject, ObservableObject {
         guard !list.contains(host) else { return }
         Store.settings.set(list + [host], forKey: "extensions.blocked.\(id)")
         objectWillChange.send()
+        Extensions.listsChanged.send()
         guard let context = contexts[id] else { return }
         applyAccess(context)
         noteIfOverBudget(id)
@@ -3006,6 +3007,7 @@ final class Extensions: NSObject, ObservableObject {
         guard admits(id, { reset($0); _ = Extensions.apply(plan, to: $0) }) else { return false }
         Store.settings.set(plan.blocked, forKey: "extensions.blocked.\(id)")
         objectWillChange.send()
+        Extensions.listsChanged.send()
         guard let context = contexts[id] else { return true }
         reset(context)
         applyAccess(context)

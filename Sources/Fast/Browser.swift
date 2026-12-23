@@ -3593,7 +3593,10 @@ final class Browser: NSObject, ObservableObject, Relaying {
             Extensions.listsChanged.eraseToAnyPublisher()
         )
         .receive(on: DispatchQueue.main)
-        .sink { [weak self] in self?.passwordSourceMaybeChanged() }
+        .sink { [weak self] in
+            self?.passwordSourceMaybeChanged()
+            self?.fieldOwnerMaybeChanged()
+        }
         .store(in: &bag)
         // The look changes, from Settings, or from the Mac while set to
         // System, and the icons a site keeps for each scheme change with it.
@@ -3654,6 +3657,18 @@ final class Browser: NSObject, ObservableObject, Relaying {
             tab.onField?(tab, spot)
         }
         return true
+    }
+
+    /// The box the caret is in and the extension that had it when last asked.
+    @ObservationIgnored private var fieldOwned: (tab: Tab.ID, owner: String?)?
+
+    /// A site chosen for a manager, or taken from it, moves that page's box
+    /// alone: who fills in general, passwordSource, stays the same. The box
+    /// is asked for again only if its owner is another now.
+    func fieldOwnerMaybeChanged() {
+        guard let fieldOwned, let tab = autofillTab(fieldOwned.tab), tab.fieldSpot != nil,
+              PasswordManagers.fieldOwner(on: tab)?.id != fieldOwned.owner else { return }
+        refreshField(tab.id)
     }
 
     func savedPasswordChanged() {
@@ -6987,7 +7002,9 @@ final class Browser: NSObject, ObservableObject, Relaying {
             // A password manager's extension on in Yab has the box: its
             // icon and its menu are the only list on it, as in a Chromium browser, and
             // Yab draws nothing beside them (docs/password-manager-fields.md).
-            if PasswordManagers.fieldOwner(on: tab) != nil {
+            let owner = PasswordManagers.fieldOwner(on: tab)
+            fieldOwned = (tab.id, owner?.id)
+            if owner != nil {
                 if suggesting?.tab == tab.id { suggesting = nil }
                 if fieldPlate?.tab == tab.id { fieldPlate = nil }
                 return
@@ -7161,13 +7178,15 @@ final class Browser: NSObject, ObservableObject, Relaying {
             // A second account on a site you already signed in to: a space
             // each, offered once (Teach.swift).
             Teach.shared.signedIn(tab, host: host, user: user, in: self)
-            let source = prefs.passwordSource(on: tab, host: host)
+            // Where it was sent from, for whether an extension runs there.
+            let from = tab.sentFrom ?? host
+            let source = prefs.passwordSource(on: tab, host: from)
             let apple = source.saver == PasswordManagers.apple
             // Offer to save passwords is the person's for Apple Passwords
             // too: off, no card asks into it either (register 2497).
             guard prefs.savesPasswords, apple || source.yabSaves,
                   !password.isEmpty, !host.isEmpty, !tab.shy, !Vault.isNever(host) else { return }
-            if !apple, PasswordManagers.fieldOwner(on: tab, host: host) != nil { return }
+            if !apple, PasswordManagers.fieldOwner(on: tab, host: from) != nil { return }
             let login = Login(host: host, user: user, password: password, used: nil,
                               clear: clear, space: loginSpace(tab))
             let check = UUID()
@@ -7178,8 +7197,8 @@ final class Browser: NSObject, ObservableObject, Relaying {
                       tab.passwordOfferCheck == check, tab.address == address, !tab.shy,
                       !Vault.isNever(host),
                       frame != nil || (tab.address?.host()).map({ Vault.registrable($0) == Vault.registrable(host) }) == true,
-                      self.prefs.passwordSource(on: tab, host: host).saver == (apple ? PasswordManagers.apple : nil), self.prefs.savesPasswords,
-                      apple || (self.prefs.passwordSource(on: tab, host: host).yabSaves && PasswordManagers.fieldOwner(on: tab, host: host) == nil)
+                      self.prefs.passwordSource(on: tab, host: from).saver == (apple ? PasswordManagers.apple : nil), self.prefs.savesPasswords,
+                      apple || (self.prefs.passwordSource(on: tab, host: from).yabSaves && PasswordManagers.fieldOwner(on: tab, host: from) == nil)
                 else { return false }
                 return true
             }
@@ -7199,9 +7218,9 @@ final class Browser: NSObject, ObservableObject, Relaying {
                       // engine origin. An embedded sign-in owns its password;
                       // its parent page may belong to a different site.
                       frame != nil || (tab.address?.host()).map({ Vault.registrable($0) == Vault.registrable(host) }) == true,
-                      self.prefs.passwordSource(on: tab, host: host).saver == (apple ? PasswordManagers.apple : nil),
+                      self.prefs.passwordSource(on: tab, host: from).saver == (apple ? PasswordManagers.apple : nil),
                       self.prefs.savesPasswords,
-                      apple || (self.prefs.passwordSource(on: tab, host: host).yabSaves && PasswordManagers.fieldOwner(on: tab, host: host) == nil)
+                      apple || (self.prefs.passwordSource(on: tab, host: from).yabSaves && PasswordManagers.fieldOwner(on: tab, host: from) == nil)
                 else { return }
                 if decision == .none {
                     if var same = known.first(where: { $0.user == user && $0.password == password }) {

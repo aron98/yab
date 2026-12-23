@@ -12,7 +12,7 @@ import WebKit
 struct PasswordManagerSiteAccessTests {
     typealias M = PasswordManagers
 
-    private func withManager(_ body: (Extensions, String) async throws -> Void) async throws {
+    private func withManager(scripts: Int = 0, _ body: (Extensions, String) async throws -> Void) async throws {
         try #require(Store.testing)
         _ = NSApplication.shared
         let id = M.onePassword, owner = Extensions.here
@@ -20,8 +20,14 @@ struct PasswordManagerSiteAccessTests {
         let staged = FileManager.default.temporaryDirectory.appendingPathComponent("manager-access-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: Extensions.folder, withIntermediateDirectories: true)
-        try #"{"manifest_version":3,"name":"Manager","version":"1.0","permissions":["activeTab"],"host_permissions":["*://*/*"]}"#
-            .write(to: staged.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+        var manifest: [String: Any] = ["manifest_version": 3, "name": "Manager", "version": "1.0",
+                                       "permissions": ["activeTab"], "host_permissions": ["*://*/*"]]
+        if scripts > 0 {
+            let files = (0..<scripts).map { "s\($0).js" }
+            for file in files { try Data("void 0".utf8).write(to: staged.appendingPathComponent(file)) }
+            manifest["content_scripts"] = [["matches": ["*://*/*"], "js": files]]
+        }
+        try JSONSerialization.data(withJSONObject: manifest).write(to: staged.appendingPathComponent("manifest.json"))
         let keys = ["access", "allowed", "blocked"].map { "extensions.\($0).\(id)" }
         defer {
             owner.remove(id)
@@ -108,5 +114,63 @@ struct PasswordManagerSiteAccessTests {
         #expect(!M.runs(access: .sites, allowed: ["work.example"], blocked: ["work.example"], host: "work.example"))
         #expect(!M.runs(access: .sites, allowed: ["work.example"], blocked: [], host: nil))
         #expect(M.runs(access: .asked, allowed: [], blocked: [], host: nil))
+    }
+
+    // Chosen sites past WebKit's script budget are kept in the list but not
+    // granted: the extension isn't on them, so their boxes are Yab's.
+    @Test func aChosenSitePastTheScriptBudgetIsYabs() async throws {
+        try await withManager(scripts: 3) { owner, id in
+            let hosts = (0..<120).map { "h\($0).example" }
+            let first = page("https://h0.example/"), last = page("https://h119.example/")
+            defer { first.close(); last.close() }
+            owner.setAccess(id, .sites)
+            owner.adopt(sites: hosts, for: id)
+            #expect(owner.allowed(id) == hosts)
+            let context = try #require(owner.contexts[id])
+            try #require(context.hasAccess(to: URL(string: "https://h0.example/")!))
+            try #require(!context.hasAccess(to: URL(string: "https://h119.example/")!))
+            #expect(M.fieldOwner(on: first)?.id == id)
+            #expect(M.fieldOwner(on: last) == nil)
+            #expect(M.savingManager(on: last) == nil)
+        }
+    }
+
+    // A list already up goes as the site is given to the manager, though
+    // who fills in general stays Yab.
+    @Test func anOpenListGoesWhenItsSiteIsGivenToTheManager() async throws {
+        try await withManager { owner, id in
+            let window = UUID(), browser = Browser(windowID: window), work = page("https://work.example/")
+            defer {
+                for tab in browser.tabs { tab.close() }
+                try? FileManager.default.removeItem(at: Store.file("session-window-\(window.uuidString).json"))
+            }
+            browser.prepare(work)
+            browser.lay(browser.tabs + [work])
+            browser.activeID = work.id
+            owner.setAccess(id, .sites)
+            browser.passwordSourceMaybeChanged()
+            let spot = CGRect(x: 10, y: 10, width: 200, height: 30)
+            work.fieldSpot = spot
+            work.onField?(work, spot)
+            browser.suggesting = .init(tab: work.id, spot: spot, logins: [], site: "work.example")
+            owner.allow("work.example", for: id)
+            #expect(!browser.passwordSourceMaybeChanged())
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(browser.suggesting == nil)
+        }
+    }
+
+    // Chromium keeps a chosen site as it was spelled, "www." too.
+    @Test func aSignInKeepsTheHostItWasSentFrom() async throws {
+        try await withManager { owner, id in
+            let tab = page("https://www.example.com/login")
+            defer { tab.close() }
+            owner.setAccess(id, .sites)
+            owner.adopt(sites: ["www.example.com"], for: id)
+            tab.sentSignIn(user: "a", password: "b")
+            #expect(tab.sentFrom == "www.example.com")
+            #expect(M.fieldOwner(on: tab)?.id == id)
+            #expect(M.savingManager(on: tab, host: tab.sentFrom) == id)
+        }
     }
 }
