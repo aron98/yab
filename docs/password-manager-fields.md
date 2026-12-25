@@ -29,6 +29,8 @@ A box on a page has one list, and one owner:
   sites; On click, on none, and on WebKit tabs never on a site blocked for
   it. Everywhere else the boxes are Yab's, Apple Passwords included, and the
   manager stays in the toolbar (#1437). `PasswordManagers.fieldOwner(on:)`.
+  In a Space it is turned off in (WebKit tabs), the boxes are Yab's too
+  (#1440, [extensions-sign-ins.md](extensions-sign-ins.md)).
 - **Took cards, took addresses**: the extension set
   `autofillCreditCardEnabled` or `autofillAddressEnabled` false, Chrome's
   own signal that it fills those (`PasswordManagers.walletOwner`). Yab

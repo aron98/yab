@@ -121,6 +121,42 @@ struct ExtensionWebsites: View {
     }
 }
 
+/// Which Spaces an extension is on in, beside the sites it runs on: it runs
+/// where both let it. WebKit's only: a Chromium profile runs its extensions on
+/// every page it has (docs/extensions-sign-ins.md).
+@available(macOS 15.4, *)
+struct ExtensionSpaces: View {
+    let id: String
+    @ObservedObject var browser: Browser
+    @ObservedObject var extensions: Extensions
+
+    var body: some View {
+        let spaces = extensions.spacesToPick(in: browser)
+        let picked = extensions.pickedSpaces(id)
+        if spaces.count > 1 || !spaces.isEmpty && picked != nil {
+            Section {
+                SettingsRow("Runs in") {
+                    DropMenu("Runs in",
+                             options: [(title: "All Spaces", value: false), (title: "Specific Spaces", value: true)],
+                             // Every Space there is stays on until one is turned off.
+                             selection: Binding(get: { picked != nil },
+                                                set: { extensions.setPickedSpaces($0 ? picked ?? Set(spaces.map(\.id)) : nil, for: id) }))
+                        .fixedSize()
+                }
+                if let picked {
+                    ForEach(spaces) { space in
+                        SettingsSwitch(space.icon.isEmpty ? space.name : space.icon + " " + space.name,
+                                       isOn: Binding(get: { picked.contains(space.id) },
+                                                     set: { extensions.setOn($0, id, in: space.id, of: spaces) }))
+                    }
+                }
+            } header: {
+                Text("Spaces")
+            }
+        }
+    }
+}
+
 /// Settings › Extensions: what is installed as a list to read across, where
 /// each may reach, its key, pinned, on, and each one's own page a click in,
 /// the way a launcher lays out what it runs. Adding one is its own few steps,
@@ -506,6 +542,7 @@ struct ExtensionDetail: View {
                     SettingsNote("Hotkeys work while Yab is active. Click to record a new hotkey.")
                 }
             }
+            ExtensionSpaces(id: id, browser: browser, extensions: extensions)
             ExtensionWebsites(id: id, item: item, extensions: extensions,
                               everywhere: context.webExtension.allRequestedMatchPatterns.contains { $0.matchesAllHosts || $0.matchesAllURLs },
                               hosts: Self.hosts(context.webExtension), clickable: context.webExtension.requestedPermissions.contains(.activeTab))

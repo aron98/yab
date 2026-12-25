@@ -883,7 +883,7 @@ private struct BandPins: View {
     var body: some View {
         let popup = ExtensionPopup.shared
         let native = tab.engineKind == .chromium ? tab : nil
-        let pinned = Array((native.map { column.buttons(for: $0) } ?? extensions.buttons.filter(\.pinned)).prefix(Self.most))
+        let pinned = Array((native.map { column.buttons(for: $0) } ?? extensions.buttons(in: Extensions.place(of: tab)).filter(\.pinned)).prefix(Self.most))
         let nativePopupID = native.flatMap { nativePopup.shownExtension(for: $0) }
         let nativeDoor = native.map { nativePopup.shownFromDoor(for: $0) } ?? false
         let popped = native != nil ? nativePopupID != nil && !nativeDoor : popup.isShown && !popup.fromDoor && pinned.contains { $0.id == popup.extensionID }

@@ -331,9 +331,9 @@ enum PasswordManagers {
     }
 
     /// Whether an extension's site access (Settings › Extensions › Websites)
-    /// lets it run by itself on every site it names.
+    /// and its Spaces let it run by itself on every site it names.
     @MainActor static func runsEverywhere(_ id: String) -> Bool {
-        Extensions.here.access(id) == .asked
+        Extensions.here.access(id) == .asked && Extensions.here.pickedSpaces(id) == nil
     }
 
     /// Whether its site access lets it run by itself on this host in this
@@ -341,6 +341,8 @@ enum PasswordManagers {
     /// extension, which runs there all the same (ChromiumExtensionGrants).
     @MainActor static func runs(_ id: String, on tab: Tab, host: String? = nil) -> Bool {
         let list = Extensions.here, webKit = tab.engineKind == .webKit
+        // Its Spaces are WebKit's only too (ExtensionSpaces.swift).
+        if webKit, !list.runs(id, on: tab) { return false }
         let host = host ?? tab.fieldAddress?.host()
         guard runs(access: list.access(id), allowed: list.allowed(id), blocked: webKit ? list.blocked(id) : [], host: host)
         else { return false }

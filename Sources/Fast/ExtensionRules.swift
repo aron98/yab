@@ -83,7 +83,7 @@ enum ExtensionRules {
 
     /// An extension's held list taken off a page, or put back on it.
     static func drop(_ controller: WKUserContentController, _ id: String, off: Bool) {
-        guard let kept = held[id] else { return }
+        guard let kept = held[id], off || !ExtensionsOff.ids(on: controller).contains(id) else { return }
         if off { controller.remove(kept.list) } else { add(kept.list, base: kept.base, to: controller) }
     }
 
@@ -218,7 +218,9 @@ enum ExtensionRules {
                 guard let controller = tab.extensionRulesController,
                       tab.store.isPersistent || context.hasAccessToPrivateData,
                       // A site turned off keeps the list off (Shield.fit).
-                      !Shield.shared.dropped(controller)
+                      !Shield.shared.dropped(controller),
+                      // Nor does a Space it is off in get it.
+                      !ExtensionsOff.ids(on: controller).contains(id)
                 else { continue }
                 add(latest.list, base: latest.base, to: controller)
             }

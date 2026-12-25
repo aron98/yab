@@ -1116,7 +1116,7 @@ struct SidePlate: View {
         if tab.engineKind == .chromium {
             ids = ChromiumColumn.shared.pinnedIDs(for: tab)
         } else if let loaded = Extensions.all.first(where: { $0.signIn == signIn }) {
-            ids = loaded.buttons.filter(\.pinned).map(\.id)
+            ids = loaded.buttons(in: loaded.place(shown: browser, space: space, tab: tab)).filter(\.pinned).map(\.id)
         } else {
             ids = (Extensions.unread(signIn) ?? []).filter { $0.enabled && $0.pinned == true }.map(\.id)
         }
@@ -1130,7 +1130,8 @@ struct SidePlate: View {
     var body: some View {
         let facts = SiteFacts(tab: tab)
         let site = facts.site
-        let pinned = tab.engineKind == .chromium ? column.buttons(for: tab) : extensions.buttons.filter(\.pinned)
+        let pinned = tab.engineKind == .chromium ? column.buttons(for: tab)
+            : extensions.buttons(in: extensions.place(shown: browser, space: space, tab: tab)).filter(\.pinned)
         let layout = SideExtensionLayout(width: width, count: pinned.count, door: Self.door, margin: SideBar.margin,
                                          columns: SideBar.pinColumns(pinned.count, width: width), gap: SideBar.pinGap)
         // A pin's popup up keeps the plate as it is under the pointer: the

@@ -52,7 +52,7 @@ final class ExtensionOmnibox {
         guard !text.isEmpty else { return nil }
         // The window's sign-in's, each by its key there (ExtensionExternal.key).
         let here = Extensions.here
-        for (named, context) in here.contexts {
+        for (named, context) in here.contexts where here.runs(named, in: here.frontPlace) {
             guard let omnibox = context.webExtension.manifest["omnibox"] as? [String: Any],
                   let keyword = (omnibox["keyword"] as? String)?.lowercased(), keyword == text else { continue }
             let id = ExtensionExternal.key(named, in: here.signIn)

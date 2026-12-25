@@ -4087,6 +4087,9 @@ final class Tab: ObservableObject, Identifiable, Relaying {
     /// than showing the white that is left.
     var stale = false
     var staleReason: PageEnd?
+    /// An extension came to it or left it with its Space, and its page is
+    /// from before (ExtensionSpaces.swift).
+    @ObservationIgnored var extensionsChanged = false
 
     /// The process behind this page just died while it was the one on
     /// screen. `reload()`/`reloadFromOrigin()` lean on state the dead
@@ -4353,6 +4356,7 @@ final class Tab: ObservableObject, Identifiable, Relaying {
             return
         }
         guard engineKind == .webKit else { return }
+        if extensionsChanged { return reloadForExtensions() }
         guard !isBlank, pending == nil, !loading, failure == nil,
               let web = webKitOnly("WebKit readiness recovery") else { return }
         // A view with no document behind an address: whatever emptied it, the

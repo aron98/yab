@@ -83,6 +83,8 @@ final class Extensions: NSObject, ObservableObject {
     /// Dynamic action choices belong to this extension profile, including
     /// while its background worker/context is asleep.
     var popupPaths: [String: [String: String]] = [:]
+    /// `pickedSpaces` as read, asked for with every tab WebKit describes.
+    var spacePicks: [String: Set<UUID>?] = [:]
     /// Whose extensions these are: nil for the sign-ins the first space
     /// keeps, which every space without its own shares, else the space
     /// with sign-ins of its own. Each is a list, a controller, storage and
@@ -221,7 +223,7 @@ final class Extensions: NSObject, ObservableObject {
     private var list: URL { Extensions.list(of: signIn) }
     /// What it keeps in Store.settings under a name of the shared one's: a
     /// space's own under the name and its id.
-    private func kept(_ name: String) -> String { signIn.map { name + "." + $0.uuidString } ?? name }
+    func kept(_ name: String) -> String { signIn.map { name + "." + $0.uuidString } ?? name }
     static func folder(for id: String) -> URL { folder.appendingPathComponent(id, isDirectory: true) }
 
     /// The id Chrome gives `id`'s extension, the one native hosts let in:
@@ -897,6 +899,7 @@ final class Extensions: NSObject, ObservableObject {
 
     /// A window's row, or the pages it holds outside it, changed.
     func rowChanged() {
+        forgetListings()
         news.rowChanged()
         tellSoon()
         // An extension's own page opened in a tab is told at once, not with
@@ -1010,6 +1013,19 @@ final class Extensions: NSObject, ObservableObject {
     /// asks a window for its tabs and a tab for its place once for every
     /// tab it describes, so one tabs.query asked for the list n times, and
     /// each time it was made afresh.
+    func listing(_ browser: Browser, for id: String) -> (adapters: [any WKWebExtensionTab], places: [Tab.ID: Int]) {
+        guard pickedSpaces(id) != nil else { return listing(browser) }
+        // On in some Spaces only: their tabs are all there is.
+        let key = Self.key(of: browser).uuidString + id
+        if let known = pickedListings[key] { return known }
+        let tabs = placedTabs(in: browser).filter { told(id, of: $0) }
+        let made: (adapters: [any WKWebExtensionTab], places: [Tab.ID: Int]) =
+            (tabs.map(adapter(for:)), Dictionary(tabs.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first }))
+        pickedListings[key] = made
+        keepListings()
+        return made
+    }
+
     func listing(_ browser: Browser) -> (adapters: [any WKWebExtensionTab], places: [Tab.ID: Int]) {
         let key = Self.key(of: browser)
         if let known = listings[key], known.browser === browser { return (known.adapters, known.places) }
@@ -1021,18 +1037,28 @@ final class Extensions: NSObject, ObservableObject {
         for (index, tab) in tabs.enumerated() where places[tab.id] == nil { places[tab.id] = index }
         let adapters: [any WKWebExtensionTab] = tabs.map(adapter(for:))
         listings[key] = (browser, adapters, places)
-        if !listingsEnd {
-            listingsEnd = true
-            DispatchQueue.main.async { [weak self] in
-                MainActor.assumeIsolated { self?.forgetListings() }
-            }
-        }
+        keepListings()
         return (adapters, places)
     }
+
+    /// Until the main thread's turn ends.
+    func keepListings() {
+        guard !listingsEnd else { return }
+        listingsEnd = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.forgetListings() }
+        }
+    }
     private var listings: [UUID: (browser: Browser, adapters: [any WKWebExtensionTab], places: [Tab.ID: Int])] = [:]
+    /// The lists of extensions on in some Spaces only, by window and id, and
+    /// the Space each of their tabs is in.
+    private var pickedListings: [String: (adapters: [any WKWebExtensionTab], places: [Tab.ID: Int])] = [:]
+    var listedPlaces: [Tab.ID: ExtensionPlace] = [:]
     private var listingsEnd = false
-    private func forgetListings() {
+    func forgetListings() {
         listings = [:]
+        pickedListings = [:]
+        listedPlaces = [:]
         listingsEnd = false
     }
 
@@ -1128,6 +1154,9 @@ final class Extensions: NSObject, ObservableObject {
 
     /// Whether WebKit was told of this tab, and in which window.
     func told(_ tab: Tab) -> UUID? { home[tab.id] }
+
+    /// The windows it follows.
+    var followed: [Browser] { windowOrder.compactMap { windows[$0]?.browser } }
 
     /// The tab whose page this is, in any window, in its row or outside it.
     func tab(showing web: WKWebView) -> Tab? {
@@ -1265,6 +1294,8 @@ final class Extensions: NSObject, ObservableObject {
                 if let adapter = adapters[id] { controller.didMoveTab(adapter, from: index, in: windows[key]) }
             }
         }
+        // A tab moved to another Space has that Space's extensions.
+        settleSpaces()
     }
 
     private func watch(_ tab: Tab) {
@@ -2627,6 +2658,7 @@ final class Extensions: NSObject, ObservableObject {
         forgetFace(id)
         unload(id)
         stopWatching(id)
+        forgetPickedSpaces(id)
         errors[id] = nil
         unconnected.remove(id)
         stoppedByMacOS.remove(id)
@@ -3683,10 +3715,14 @@ final class Extensions: NSObject, ObservableObject {
     private static var menuSide: NSRectEdge = .maxY
 
     /// One per loaded extension that has something to press, in install order.
-    var buttons: [Button] {
+    /// Those on in the Space in front.
+    var buttons: [Button] { buttons(in: frontPlace) }
+
+    func buttons(in place: ExtensionPlace) -> [Button] {
         _ = actionsChanged
         let tab = activeAdapter
         return installed.compactMap { item in
+            guard runs(item.id, in: place) else { return nil }
             if ApplePasswordExtensionRoute.offersButton(item.id) {
                 return Button(id: item.id, name: item.name, label: item.name,
                               icon: icon(for: item.id, side: 16), badge: "", enabled: true,
@@ -3734,6 +3770,10 @@ final class Extensions: NSObject, ObservableObject {
     /// `panel`: the extensions list's popover, when it was pressed from
     /// there, a popup takes it over; anything else closes it.
     func press(_ id: String, from panel: NSPopover? = nil) {
+        guard runs(id, in: frontPlace) else {
+            panel?.performClose(nil)
+            return
+        }
         if ApplePasswordExtensionRoute.matches(id) {
             panel?.performClose(nil)
             ApplePasswordExtensionRoute.intercept(id, browser: browser)
@@ -3834,7 +3874,8 @@ final class Extensions: NSObject, ObservableObject {
         // executeScript and tabs.sendMessage failed on every tab (#1276).
         let native = ChromiumExtensionCommands.native(for: LinkWindow.inFront?.tab ?? front?.active)
         func chromiums(_ id: String) -> Bool { native?.items.contains { $0.id == id && $0.enabled } == true }
-        for item in installed where item.enabled && !chromiums(item.id) {
+        let place = frontPlace
+        for item in installed where item.enabled && !chromiums(item.id) && runs(item.id, in: place) {
             let id = item.id
             guard let context = contexts[id] else { continue }
             // One turned off in Settings › Shortcuts isn't heard.
@@ -3853,7 +3894,7 @@ final class Extensions: NSObject, ObservableObject {
         // One asleep until used answers its keys too, the ones its
         // manifest suggests or someone set: woken, as a press of its
         // button wakes it, and the command run once it is up.
-        for id in asleep.sorted() where !chromiums(id) {
+        for id in asleep.sorted() where !chromiums(id) && runs(id, in: place) {
             guard installed.contains(where: { $0.id == id && $0.enabled }) else { continue }
             guard let key = tipFacts[id]?.keys.first(where: { pressed.contains($0.hotkey) && !ExtensionCommands.off(id, $0.command) }) else { continue }
             Self.lastTaken = id + "/" + key.command
@@ -3867,7 +3908,7 @@ final class Extensions: NSObject, ObservableObject {
     func menuItems(for tab: Tab) -> [NSMenuItem] {
         guard seen(tab) else { return [] }
         let adapter = adapter(for: tab)
-        return Self.orderedMenuItems(installed: installed, contexts: contexts) { $0.menuItems(for: adapter) }
+        return Self.orderedMenuItems(installed: installed.filter { runs($0.id, on: tab) }, contexts: contexts) { $0.menuItems(for: adapter) }
     }
 
     /// The saved list keeps pin moves and install order, unlike the loaded
@@ -4318,51 +4359,57 @@ final class ExtensionTab: NSObject, WKWebExtensionTab {
         self.owner = owner
     }
 
+    /// The tab, for an extension on in its Space. To one that is off there
+    /// it is a tab with no page, no address and nothing to be done to.
+    func tab(for context: WKWebExtensionContext) -> Tab? {
+        tab.flatMap { owner.told(context.uniqueIdentifier, of: $0) ? $0 : nil }
+    }
+
     /// The browser of the window it is in.
     private var browser: Browser? { tab.flatMap { owner.window(of: $0)?.browser } ?? owner.browser }
 
-    func window(for context: WKWebExtensionContext) -> (any WKWebExtensionWindow)? { tab.flatMap(owner.window(of:)) }
+    func window(for context: WKWebExtensionContext) -> (any WKWebExtensionWindow)? { tab(for: context).flatMap(owner.window(of:)) }
 
     /// The small window it is the one tab of, if it is.
     private var link: LinkWindow? { tab.flatMap { owner.window(of: $0)?.link } }
 
     func indexInWindow(for context: WKWebExtensionContext) -> Int {
         if link != nil { return 0 }
-        guard let tab, let browser else { return NSNotFound }
-        return owner.listing(browser).places[tab.id] ?? NSNotFound
+        guard let tab = tab(for: context), let browser else { return NSNotFound }
+        return owner.listing(browser, for: context.uniqueIdentifier).places[tab.id] ?? NSNotFound
     }
 
-    func webView(for context: WKWebExtensionContext) -> WKWebView? { tab?.webKitOnly("Legacy WebKit extension tab", build: false) }
-    func title(for context: WKWebExtensionContext) -> String? { tab?.title }
-    func url(for context: WKWebExtensionContext) -> URL? { tab?.address.map(Extensions.popped) }
-    func isLoadingComplete(for context: WKWebExtensionContext) -> Bool { !(tab?.loading ?? false) }
+    func webView(for context: WKWebExtensionContext) -> WKWebView? { tab(for: context)?.webKitOnly("Legacy WebKit extension tab", build: false) }
+    func title(for context: WKWebExtensionContext) -> String? { tab(for: context)?.title }
+    func url(for context: WKWebExtensionContext) -> URL? { tab(for: context)?.address.map(Extensions.popped) }
+    func isLoadingComplete(for context: WKWebExtensionContext) -> Bool { !(tab(for: context)?.loading ?? false) }
     func isSelected(for context: WKWebExtensionContext) -> Bool {
         guard link == nil else { return true }
-        return tab.map { $0.id == owner.frontTab(in: browser)?.id } ?? false
+        return tab(for: context).map { $0.id == owner.frontTab(in: browser)?.id } ?? false
     }
-    func isPinned(for context: WKWebExtensionContext) -> Bool { tab?.pin != nil }
-    func isPlayingAudio(for context: WKWebExtensionContext) -> Bool { tab?.noisy ?? false }
-    func isMuted(for context: WKWebExtensionContext) -> Bool { tab?.muted ?? false }
-    func zoomFactor(for context: WKWebExtensionContext) -> Double { Double(tab?.webKitOnly("Legacy WebKit extension tab", build: false)?.pageZoom ?? 1) }
-    func size(for context: WKWebExtensionContext) -> CGSize { tab?.webKitOnly("Legacy WebKit extension tab", build: false)?.bounds.size ?? .zero }
+    func isPinned(for context: WKWebExtensionContext) -> Bool { tab(for: context)?.pin != nil }
+    func isPlayingAudio(for context: WKWebExtensionContext) -> Bool { tab(for: context)?.noisy ?? false }
+    func isMuted(for context: WKWebExtensionContext) -> Bool { tab(for: context)?.muted ?? false }
+    func zoomFactor(for context: WKWebExtensionContext) -> Double { Double(tab(for: context)?.webKitOnly("Legacy WebKit extension tab", build: false)?.pageZoom ?? 1) }
+    func size(for context: WKWebExtensionContext) -> CGSize { tab(for: context)?.webKitOnly("Legacy WebKit extension tab", build: false)?.bounds.size ?? .zero }
     func shouldGrantPermissionsOnUserGesture(for context: WKWebExtensionContext) -> Bool { true }
 
     func setPinned(_ pinned: Bool, for context: WKWebExtensionContext) async throws {
-        guard let tab, let browser else { return }
+        guard let tab = tab(for: context), let browser else { return }
         if pinned, tab.pin == nil { browser.pin(tab) }
         if !pinned, tab.pin != nil { browser.unpin(tab) }
     }
 
     func setMuted(_ muted: Bool, for context: WKWebExtensionContext) async throws {
-        tab?.mute(muted)
+        tab(for: context)?.mute(muted)
     }
 
     func setZoomFactor(_ zoomFactor: Double, for context: WKWebExtensionContext) async throws {
-        tab?.magnify(to: CGFloat(zoomFactor))
+        tab(for: context)?.magnify(to: CGFloat(zoomFactor))
     }
 
     func loadURL(_ url: URL, for context: WKWebExtensionContext) async throws {
-        guard let tab else { return }
+        guard let tab = tab(for: context) else { return }
         // A website's tab sent to one of an extension's own pages: 1Password
         // does, once a sign-in in its tab has added the account. The page
         // can only be served to a view built from that extension's
@@ -4386,13 +4433,13 @@ final class ExtensionTab: NSObject, WKWebExtensionTab {
         }
         tab.go(to: url)
     }
-    func reload(fromOrigin: Bool, for context: WKWebExtensionContext) async throws { tab?.reload() }
-    func goBack(for context: WKWebExtensionContext) async throws { tab?.back() }
-    func goForward(for context: WKWebExtensionContext) async throws { tab?.forward() }
+    func reload(fromOrigin: Bool, for context: WKWebExtensionContext) async throws { tab(for: context)?.reload() }
+    func goBack(for context: WKWebExtensionContext) async throws { tab(for: context)?.back() }
+    func goForward(for context: WKWebExtensionContext) async throws { tab(for: context)?.forward() }
 
     func activate(for context: WKWebExtensionContext) async throws {
         if let link { return link.window.makeKeyAndOrderFront(nil) }
-        guard let tab, let browser else { return }
+        guard let tab = tab(for: context), let browser else { return }
         // The peek is in front already, and `select` is for the row's tabs.
         if owner.peekInFront(of: browser) === tab { return }
         // The tab under the peek in front, asked for: the peek is put away,
@@ -4412,7 +4459,7 @@ final class ExtensionTab: NSObject, WKWebExtensionTab {
     /// rather than taken out of its row, as ⌘W puts it down.
     func close(for context: WKWebExtensionContext) async throws {
         if let link { return link.close() }
-        guard let tab, let browser else { return }
+        guard let tab = tab(for: context), let browser else { return }
         // A peek, in front or waiting over its tab: put away, as a page's
         // window.close() puts it away.
         if browser.closePeekTab(tab) { return }
@@ -4428,7 +4475,7 @@ final class ExtensionTab: NSObject, WKWebExtensionTab {
     }
 
     func takeSnapshot(using configuration: WKSnapshotConfiguration, for context: WKWebExtensionContext) async throws -> NSImage? {
-        guard let web = tab?.webKitOnly("Legacy WebKit extension tab", build: false) else { return nil }
+        guard let web = tab(for: context)?.webKitOnly("Legacy WebKit extension tab", build: false) else { return nil }
         return try await web.takeSnapshot(configuration: configuration)
     }
 }
@@ -4465,12 +4512,16 @@ final class ExtensionWindow: NSObject, WKWebExtensionWindow {
     }
 
     func tabs(for context: WKWebExtensionContext) -> [any WKWebExtensionTab] {
-        if isLink { return link.map { owner.toldTabs($0).filter(owner.seen).map(owner.adapter(for:)) } ?? [] }
+        if isLink {
+            return link.map { owner.toldTabs($0).filter { owner.seen($0) && owner.told(context.uniqueIdentifier, of: $0) }.map(owner.adapter(for:)) } ?? []
+        }
         guard let browser else { return [] }
-        return owner.listing(browser).adapters
+        return owner.listing(browser, for: context.uniqueIdentifier).adapters
     }
 
-    func activeTab(for context: WKWebExtensionContext) -> (any WKWebExtensionTab)? { activeAdapter }
+    func activeTab(for context: WKWebExtensionContext) -> (any WKWebExtensionTab)? {
+        activeAdapter.flatMap { $0.tab(for: context) == nil ? nil : $0 }
+    }
     /// A popup, as Chrome's: tab managers sweeping normal windows leave it be.
     func windowType(for context: WKWebExtensionContext) -> WKWebExtension.WindowType { isLink ? .popup : .normal }
     func isPrivate(for context: WKWebExtensionContext) -> Bool {
@@ -4656,6 +4707,12 @@ struct ExtensionActions: View {
             }
         }
         SwiftUI.Button("Reload", mark: "yab.reload") { extensions.reload(id) }
+        if case .space(let space) = extensions.frontPlace, extensions.runs(id, in: .space(space)) {
+            let spaces = extensions.spacesToPick(in: extensions.front)
+            if spaces.count > 1 {
+                SwiftUI.Button("Turn Off in This Space", mark: "square.slash") { extensions.turnOff(id, name: name, in: space, of: spaces) }
+            }
+        }
         Divider()
         // Not the name: a long one ("NordPass® Password Manager & Digital
         // Vault") made the menu as wide; the card that asks says it.

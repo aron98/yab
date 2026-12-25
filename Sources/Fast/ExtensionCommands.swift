@@ -181,7 +181,7 @@ extension Extensions {
     /// Runs one, from its key or ⌘T: its button pressed, or its command performed,
     /// woken for it first if it sleeps.
     func run(_ id: String, command: String) {
-        guard !ExtensionCommands.off(id, command) else { return }
+        guard !ExtensionCommands.off(id, command), runs(id, in: frontPlace) else { return }
         if ExtensionTip.pressCommands.contains(command) { return press(id) }
         let perform = { [weak self] in
             guard !ExtensionCommands.off(id, command),
@@ -202,7 +202,8 @@ extension Browser {
         guard !words.isEmpty else { return ([], nil) }
         var rows: [Suggestion] = []
         var exact: Suggestion?
-        for group in Extensions.of(self).commandGroups() {
+        let extensions = Extensions.of(self), place = extensions.place(shown: self)
+        for group in extensions.commandGroups() where extensions.runs(group.item.id, in: place) {
             for entry in group.commands where !entry.kept.off {
                 let alias = entry.kept.alias
                 let byAlias = !alias.isEmpty && alias.hasPrefix(words)
@@ -248,7 +249,7 @@ extension Browser {
         guard #available(macOS 15.4, *), let url = tab.address else { return [] }
         let extensions = Extensions.of(tab: tab)
         return extensions.commandGroups().flatMap { group -> [FieldPageRows.Candidate] in
-            guard !tab.shy || Store.settings.bool(forKey: "extensions.private") else { return [] }
+            guard !tab.shy || Store.settings.bool(forKey: "extensions.private"), extensions.runs(group.item.id, on: tab) else { return [] }
             let reaches: Bool
             if let context = extensions.contexts[group.item.id] {
                 reaches = context.hasAccess(to: url, in: extensions.adapter(for: tab))

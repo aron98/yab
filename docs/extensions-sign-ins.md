@@ -40,6 +40,40 @@ is made (`Extensions.storeMade`), not at its extensions' launch: by then
 the space's restored pages had the store in use, and the worker WebKit
 took up never ran.
 
+## On in some Spaces only
+
+Spaces that share sign-ins share one list, and each extension's page in
+Settings › Extensions has a Spaces section (#1440, `ExtensionSpaces.swift`):
+Runs in All Spaces, as before, or Specific Spaces with a switch for each.
+"Turn Off in This Space" on its button's menu does the same for the Space on
+screen. It adds to the site access: an extension runs where both let it.
+
+- Kept in `extensions.spaces.<id>` (with the sign-in's id for a sign-in of
+  its own), as the ids of the Spaces it is on in; nothing kept means all. A
+  Space made later is on under All Spaces and off under Specific Spaces. Not
+  synced, as site access isn't.
+- In a Space it is off in, its button, popup, keys, menu rows, commands and
+  address keyword are gone, WebKit is told of no tab there when it asks for
+  that extension, and Yab's own passwords, cards and saving take the boxes a
+  manager had. An ad blocker's ads aren't blocked there by Yab instead: it was
+  turned off. It stays installed, loaded and signed in.
+- WebKit has no call to keep one extension off one page. Its scripts, styles
+  and block lists are taken off the page's own controller before each document
+  (`Extensions.fit`, `ExtensionPageParts`). WebKit also adds scripts late, to
+  every open page at once, when an extension loads, updates or registers one:
+  a small script that runs first in the extension's world there takes that
+  world's way to the page away. A style, or a script an extension runs in the
+  page's own world, that arrives that late stays until the page next loads.
+- A page in front when its Space's extensions change is loaded again, another
+  when next looked at, but not one with something typed in it or playing: that
+  one follows when it next loads. So does a tab moved to another Space.
+- A pin shared by Spaces is one page in all of them, so an extension runs on
+  it only if it is on in every one. Mail and private windows are no Space: one
+  kept to specific Spaces is off there.
+- WebKit's pages only. A Chromium profile runs its extensions on every page
+  it has, with no way to leave out a tab, so the setting isn't offered there,
+  as Blocked sites isn't.
+
 ## Wallets starting
 
 Rabby and MetaMask load their background from an event, the worker's

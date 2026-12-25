@@ -132,6 +132,8 @@ final class WebKitPageEvents: NSObject, WKNavigationDelegate, WKUIDelegate {
                 return
             }
             if action.targetFrame?.isMainFrame == true {
+                // Before its document: its Space's extensions, and no others.
+                if policy == .allow, #available(macOS 15.4, *), let webView { Extensions.fit(webView) }
                 if policy == .allow { self?.acceptNavigation(action.request) }
                 else { self?.cancelLoadRetry() }
             }
