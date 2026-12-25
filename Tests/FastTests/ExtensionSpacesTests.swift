@@ -1,9 +1,12 @@
 import AppKit
 import Foundation
 import Network
+import SwiftUI
 import Testing
 import WebKit
 @testable import Fast
+
+private typealias Tab = Fast.Tab
 
 /// An extension on in some Spaces and off in the others (#1440): a real one,
 /// loaded in the sign-in two Spaces share, on real pages of both.
@@ -232,6 +235,38 @@ struct ExtensionSpacesTests {
             // Both settings hold: its Space lets it, its sites don't.
             w.owner.setAccess(w.id, .click)
             #expect(PasswordManagers.fieldOwner(on: work) == nil)
+        }
+    }
+
+    private static let turnOff = "Turn Off in This Space"
+
+    private func buttonMenu(_ w: World) -> NSMenu {
+        let menu = NSHostingMenu(rootView: ExtensionActions(id: w.id, name: "Marks", extensions: w.owner))
+        menu.update()
+        return menu
+    }
+
+    // The menu as a right click on its button builds it, its row chosen.
+    @Test func itsButtonsMenuTurnsItOffInThisSpaceAndUndoBringsItBack() async throws {
+        try await world { w in
+            let work = w.page("work")
+            _ = try await w.visit(work)
+            let menu = buttonMenu(w)
+            let at = menu.indexOfItem(withTitle: Self.turnOff)
+            try #require(at >= 0)
+            menu.performActionForItem(at: at)
+            let off = try await w.becomes([], work)
+            #expect(off)
+            #expect(!w.owner.runs(w.id, in: .space(w.work.id)) && w.owner.runs(w.id, in: .space(w.home.id)))
+            #expect(w.owner.buttons.isEmpty)
+            #expect(buttonMenu(w).indexOfItem(withTitle: Self.turnOff) == -1)
+            #expect(w.browser.toaster.words == "Marks is off in Work")
+            let undo = w.browser.toaster.undo
+            #expect(undo != nil)
+            undo?()
+            #expect(w.owner.pickedSpaces(w.id) == nil)
+            let back = try await w.becomes(["own", "main", "style"], work)
+            #expect(back)
         }
     }
 
